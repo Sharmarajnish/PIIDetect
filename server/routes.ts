@@ -74,7 +74,20 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/scans", async (req, res) => {
     try {
       const scans = await storage.getAllScans();
-      res.json(scans);
+      const { status, riskLevel, scanType } = req.query;
+      
+      let filteredScans = scans;
+      if (status) {
+        filteredScans = filteredScans.filter(scan => scan.status === status);
+      }
+      if (riskLevel) {
+        filteredScans = filteredScans.filter(scan => scan.riskLevel === riskLevel);
+      }
+      if (scanType) {
+        filteredScans = filteredScans.filter(scan => scan.scanType === scanType);
+      }
+      
+      res.json(filteredScans);
     } catch (error) {
       res.status(500).json({ message: "Failed to fetch scans" });
     }
@@ -113,7 +126,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       
       // Create initial scan record (no file path needed with memory storage)
       const scanData = insertScanSchema.parse({
-        fileName: originalname,
+        fileName: originalname || 'uploaded-file',
         filePath: `memory://${originalname}`, // Virtual path for reference
         fileType: mimetype,
         fileSize: size,
@@ -125,7 +138,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       console.log(`Created scan record: ${scan.id}`);
 
       // Process file content from memory asynchronously
-      processFileFromMemory(scan.id, buffer.toString('utf-8')).catch(console.error);
+      processFileFromMemory(scan.id, buffer.toString('utf-8'), originalname || 'uploaded-file').catch(console.error);
 
       res.json(scan);
     } catch (error) {
@@ -198,6 +211,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   app.patch("/api/alerts/:id/read", async (req, res) => {
+    try {
+      const success = await storage.markAlertAsRead(req.params.id);
+      if (!success) {
+        return res.status(404).json({ message: "Alert not found" });
+      }
+      res.json({ message: "Alert marked as read" });
+    } catch (error) {
+      res.status(500).json({ message: "Failed to mark alert as read" });
+    }
+  });
+
+  // PUT alias for backward compatibility
+  app.put("/api/alerts/:id/read", async (req, res) => {
     try {
       const success = await storage.markAlertAsRead(req.params.id);
       if (!success) {
@@ -289,7 +315,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
 // Helper functions for processing files and repositories
 // Memory-based file processing (secure)
-async function processFileFromMemory(scanId: string, content: string) {
+async function processFileFromMemory(scanId: string, content: string, fileName: string = 'uploaded-file') {
   try {
     console.log(`Processing content for scan ${scanId}`);
     const startTime = Date.now();
@@ -330,7 +356,7 @@ async function processFileFromMemory(scanId: string, content: string) {
           description: `Found ${detection.type} in file`,
           detectionType: detection.type,
           location: {
-            fileName: 'uploaded-file',
+            fileName: fileName,
             lineNumber: 1,
             context: detection.context,
           },
