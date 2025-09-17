@@ -313,6 +313,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
   return httpServer;
 }
 
+// Helper function to determine if a file is likely to contain text/code
+function isTextFile(filename: string): boolean {
+  const textExtensions = [
+    '.js', '.ts', '.jsx', '.tsx', '.py', '.java', '.cpp', '.c', '.h', '.hpp',
+    '.cs', '.php', '.rb', '.go', '.rs', '.swift', '.kt', '.scala', '.clj',
+    '.txt', '.md', '.json', '.xml', '.html', '.css', '.scss', '.less',
+    '.yaml', '.yml', '.toml', '.ini', '.cfg', '.conf', '.sh', '.bat',
+    '.sql', '.r', '.m', '.pl', '.lua', '.vim', '.gradle', '.make'
+  ];
+  
+  const lowerFilename = filename.toLowerCase();
+  return textExtensions.some(ext => lowerFilename.endsWith(ext)) ||
+         ['readme', 'license', 'changelog', 'dockerfile', 'makefile'].some(name => 
+           lowerFilename.includes(name)
+         );
+}
+
 // Helper functions for processing files and repositories
 // Memory-based file processing (secure)
 async function processFileFromMemory(scanId: string, content: string, fileName: string = 'uploaded-file') {
@@ -387,24 +404,80 @@ async function processRepository(scanId: string, repositoryUrl: string, branch: 
   try {
     const startTime = Date.now();
     
-    // For now, simulate repository content analysis
-    // In production, this would clone the repo and scan actual files
-    const sampleContent = `
-      // Configuration file
-      const config = {
-        apiKey: "sk-1234567890abcdef",
-        userEmail: "john.doe@company.com",
-        database: {
-          host: "192.168.1.100",
-          user: "admin",
-          password: "secretPassword123"
-        },
-        socialSecurityNumber: "123-45-6789"
-      };
-    `;
+    // Extract repository info from GitHub URL
+    const repoMatch = repositoryUrl.match(/github\.com\/([^\/]+)\/([^\/]+)/);
+    if (!repoMatch) {
+      throw new Error('Only GitHub repositories are supported currently');
+    }
     
-    // Use Microsoft Presidio detection on repository content
-    const detections = await presidioDetector.detectPII(sampleContent);
+    const [, owner, repo] = repoMatch;
+    console.log(`Scanning GitHub repository: ${owner}/${repo} (branch: ${branch})`);
+    
+    // Fetch repository contents via GitHub API
+    const apiUrl = `https://api.github.com/repos/${owner}/${repo}/contents?ref=${branch}`;
+    
+    // Initialize detection arrays outside try block
+    let allDetections: any[] = [];
+    let filesScanned = 0;
+    
+    try {
+      const response = await fetch(apiUrl);
+      if (!response.ok) {
+        throw new Error(`GitHub API error: ${response.status} ${response.statusText}`);
+      }
+      
+      const contents = await response.json();
+      console.log(`Found ${contents.length} items in repository root`);
+      
+      // Scan text files for PII
+      
+      for (const item of contents) {
+        // Only scan files that are likely to contain text/code
+        if (item.type === 'file' && isTextFile(item.name)) {
+          console.log(`Scanning file: ${item.name}`);
+          
+          try {
+            const fileResponse = await fetch(item.download_url);
+            if (fileResponse.ok) {
+              const fileContent = await fileResponse.text();
+              
+              // Skip very large files to avoid memory issues
+              if (fileContent.length > 100000) {
+                console.log(`Skipping large file: ${item.name} (${fileContent.length} chars)`);
+                continue;
+              }
+              
+              const fileDetections = await presidioDetector.detectPII(fileContent);
+              
+              // Add file context to detections
+              fileDetections.forEach((detection: any) => {
+                detection.fileName = item.name;
+                allDetections.push(detection);
+              });
+              
+              filesScanned++;
+              
+              // Limit to prevent excessive API calls
+              if (filesScanned >= 10) {
+                console.log('Reached file scan limit (10 files)');
+                break;
+              }
+            }
+          } catch (fileError) {
+            console.log(`Error scanning file ${item.name}:`, fileError instanceof Error ? fileError.message : String(fileError));
+          }
+        }
+      }
+      
+      console.log(`Repository scan completed: ${filesScanned} files scanned, ${allDetections.length} detections found`);
+      
+    } catch (apiError) {
+      console.error('GitHub API error:', apiError instanceof Error ? apiError.message : String(apiError));
+      throw new Error('Failed to fetch repository contents');
+    }
+    
+    // Use the real detections from repository scan
+    const detections = allDetections;
     
     const piiCount = detections.filter((d: any) => d.type !== 'secret').length;
     const secretsCount = detections.filter((d: any) => d.type === 'secret').length;
