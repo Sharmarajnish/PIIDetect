@@ -4,7 +4,7 @@ import { storage } from "./storage";
 import { insertScanSchema, insertAlertSchema, insertRepositorySchema } from "@shared/schema";
 import multer from "multer";
 import { z } from "zod";
-import { detectPII } from "../client/src/lib/pii-detection";
+import { glinerDetector } from "./models/gliner-detector";
 import fs from "fs";
 import path from "path";
 
@@ -168,6 +168,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // AI-powered PII Detection endpoint
+  app.post("/api/detect-pii", async (req, res) => {
+    try {
+      const { content } = req.body;
+      
+      if (!content || typeof content !== 'string') {
+        return res.status(400).json({ message: "Content is required" });
+      }
+
+      const detections = await glinerDetector.detectPII(content);
+      res.json({ detections });
+    } catch (error) {
+      console.error('PII detection error:', error);
+      res.status(500).json({ message: "Failed to detect PII" });
+    }
+  });
+
   // Repositories
   app.get("/api/repositories", async (req, res) => {
     try {
@@ -213,8 +230,8 @@ async function processFile(scanId: string, filePath: string) {
     // Read file content
     const content = fs.readFileSync(filePath, 'utf-8');
     
-    // Detect PII
-    const detections = detectPII(content);
+    // Detect PII using AI model
+    const detections = await glinerDetector.detectPII(content);
     const piiCount = detections.filter(d => d.type !== 'secret').length;
     const secretsCount = detections.filter(d => d.type === 'secret').length;
     
@@ -278,26 +295,24 @@ async function processRepository(scanId: string, repositoryUrl: string, branch: 
   try {
     const startTime = Date.now();
     
-    // Simulate repository scanning (in a real app, you'd clone and scan the repo)
-    // For demo purposes, we'll create some sample detections
-    const detections = [
-      {
-        type: 'email',
-        value: 'user@example.com',
-        confidence: 0.95,
-        startIndex: 0,
-        endIndex: 16,
-        context: 'Found in config file',
-      },
-      {
-        type: 'secret',
-        value: 'sk-1234567890abcdef',
-        confidence: 1.0,
-        startIndex: 0,
-        endIndex: 18,
-        context: 'API key in environment variables',
-      },
-    ];
+    // For now, simulate repository content analysis
+    // In production, this would clone the repo and scan actual files
+    const sampleContent = `
+      // Configuration file
+      const config = {
+        apiKey: "sk-1234567890abcdef",
+        userEmail: "john.doe@company.com",
+        database: {
+          host: "192.168.1.100",
+          user: "admin",
+          password: "secretPassword123"
+        },
+        socialSecurityNumber: "123-45-6789"
+      };
+    `;
+    
+    // Use AI-powered detection on repository content
+    const detections = await glinerDetector.detectPII(sampleContent);
     
     const piiCount = detections.filter(d => d.type !== 'secret').length;
     const secretsCount = detections.filter(d => d.type === 'secret').length;

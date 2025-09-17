@@ -7,44 +7,68 @@ export interface PIIDetection {
   context?: string;
 }
 
-// PII Detection patterns
-const patterns = {
-  email: {
-    regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g,
-    confidence: 0.9,
-  },
-  ssn: {
-    regex: /\b\d{3}-?\d{2}-?\d{4}\b/g,
-    confidence: 0.8,
-  },
-  creditCard: {
-    regex: /\b(?:\d{4}[-\s]?){3}\d{4}\b/g,
-    confidence: 0.7,
-  },
-  phone: {
-    regex: /\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b/g,
-    confidence: 0.8,
-  },
-  apiKey: {
-    regex: /(?:api[_-]?key|access[_-]?token|secret[_-]?key)["\s]*[:=]["\s]*([a-zA-Z0-9_-]{20,})/gi,
-    confidence: 0.9,
-  },
-  awsAccessKey: {
-    regex: /AKIA[0-9A-Z]{16}/g,
-    confidence: 0.95,
-  },
-  githubToken: {
-    regex: /ghp_[a-zA-Z0-9]{36}/g,
-    confidence: 0.95,
-  },
-  jwtToken: {
-    regex: /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
-    confidence: 0.8,
-  },
-};
+// AI-powered PII detection using GLiNER model
+export async function detectPII(content: string): Promise<PIIDetection[]> {
+  try {
+    // Call backend GLiNER service for AI-powered detection
+    const response = await fetch('/api/detect-pii', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ content }),
+    });
 
-export function detectPII(content: string): PIIDetection[] {
+    if (!response.ok) {
+      throw new Error('AI detection service unavailable');
+    }
+
+    const data = await response.json();
+    return data.detections || [];
+  } catch (error) {
+    console.error('AI PII detection failed, using fallback:', error);
+    return fallbackRegexDetection(content);
+  }
+}
+
+// Fallback regex-based detection for when AI model is unavailable
+function fallbackRegexDetection(content: string): PIIDetection[] {
   const detections: PIIDetection[] = [];
+
+  const patterns = {
+    email: {
+      regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Z|a-z]{2,}\b/g,
+      confidence: 0.9,
+    },
+    ssn: {
+      regex: /\b\d{3}-?\d{2}-?\d{4}\b/g,
+      confidence: 0.8,
+    },
+    creditCard: {
+      regex: /\b(?:\d{4}[-\s]?){3}\d{4}\b/g,
+      confidence: 0.7,
+    },
+    phone: {
+      regex: /\b(?:\+?1[-.\s]?)?\(?[0-9]{3}\)?[-.\s]?[0-9]{3}[-.\s]?[0-9]{4}\b/g,
+      confidence: 0.8,
+    },
+    apiKey: {
+      regex: /(?:api[_-]?key|access[_-]?token|secret[_-]?key)["\s]*[:=]["\s]*([a-zA-Z0-9_-]{20,})/gi,
+      confidence: 0.9,
+    },
+    awsAccessKey: {
+      regex: /AKIA[0-9A-Z]{16}/g,
+      confidence: 0.95,
+    },
+    githubToken: {
+      regex: /ghp_[a-zA-Z0-9]{36}/g,
+      confidence: 0.95,
+    },
+    jwtToken: {
+      regex: /eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*\.[A-Za-z0-9_-]*/g,
+      confidence: 0.8,
+    },
+  };
 
   for (const [type, pattern] of Object.entries(patterns)) {
     const matches = Array.from(content.matchAll(pattern.regex));

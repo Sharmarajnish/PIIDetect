@@ -1,0 +1,12 @@
+John Doe lives at 123 Main Street, New York, NY 10001.
+His email is john.doe@company.com and his phone number is (555) 123-4567.
+His social security number is 123-45-6789.
+API Key: sk-1234567890abcdefghijklmnopqrstuvwxyz
+Credit Card: 4532-1234-5678-9012
+GitHub Token: ghp_1234567890abcdefghijklmnopqrstuvwxyz12
+
+Additional sensitive information:
+- Driver License: DL123456789
+- Passport: P123456789
+- IP Address: 192.168.1.100
+- Database Password: mySecretPassword123!
