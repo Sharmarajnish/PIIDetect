@@ -147,11 +147,11 @@ export default function RecentScansTable() {
           </Table>
         </div>
         
-        {scans && Array.isArray(scans) && scans.length > 5 && (
+        {scans && Array.isArray(scans) && scans.length > 5 ? (
           <div className="px-6 py-4 border-t border-border">
             <div className="flex items-center justify-between">
               <div className="text-sm text-muted-foreground">
-                Showing 5 of {Array.isArray(scans) ? scans.length : 0} scan results
+                Showing 5 of {scans.length} scan results
               </div>
               <div className="flex items-center space-x-2">
                 <Button variant="outline" size="sm" disabled data-testid="button-previous-page">
@@ -163,7 +163,7 @@ export default function RecentScansTable() {
               </div>
             </div>
           </div>
-        )}
+        ) : null}
       </CardContent>
     </Card>
   );
