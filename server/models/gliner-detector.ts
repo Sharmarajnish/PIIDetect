@@ -55,6 +55,13 @@ class GLiNERDetector {
 
       const mergedDetections = this.mergeDuplicates(allDetections);
       console.log(`GLiNER detected ${mergedDetections.length} PII items`);
+      
+      // If GLiNER found no results, fallback to regex detection
+      if (mergedDetections.length === 0) {
+        console.log('GLiNER found no results, falling back to regex detection');
+        return this.fallbackRegexDetection(content);
+      }
+      
       return mergedDetections;
     } catch (error) {
       console.error('GLiNER detection failed, falling back to regex:', error);
@@ -103,7 +110,7 @@ class GLiNERDetector {
         }
       }
       
-      console.log('All Hugging Face models failed, using enhanced regex fallback');
+      console.log('All Hugging Face models failed, will use fallback detection later');
       return [];
     } catch (error) {
       console.error('Hugging Face processing failed:', error);
@@ -218,7 +225,7 @@ class GLiNERDetector {
     return merged.sort((a, b) => a.startIndex - b.startIndex);
   }
 
-  private fallbackRegexDetection(content: string): GLiNERDetection[] {
+  public fallbackRegexDetection(content: string): GLiNERDetection[] {
     console.log('Using enhanced regex fallback detection');
     const detections: GLiNERDetection[] = [];
     

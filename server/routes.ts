@@ -65,11 +65,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/scans/file", upload.single('file'), async (req, res) => {
     try {
+      console.log('File upload request received');
+      console.log('req.file:', req.file);
+      
       if (!req.file) {
+        console.log('No file in request');
         return res.status(400).json({ message: "No file uploaded" });
       }
 
       const { originalname, mimetype, size, path: filePath } = req.file;
+      console.log(`File details: name=${originalname}, type=${mimetype}, size=${size}, path=${filePath}`);
+      
+      // Verify file exists and read a preview
+      try {
+        const fileExists = fs.existsSync(filePath);
+        console.log(`File exists at ${filePath}: ${fileExists}`);
+        
+        if (fileExists) {
+          const stats = fs.statSync(filePath);
+          console.log(`Actual file size on disk: ${stats.size} bytes`);
+          
+          // Read first 100 chars for debugging
+          const preview = fs.readFileSync(filePath, 'utf-8').substring(0, 100);
+          console.log(`File content preview: "${preview}"`);
+        }
+      } catch (fileCheckError) {
+        console.error('Error checking file:', fileCheckError);
+      }
       
       // Create initial scan record
       const scanData = insertScanSchema.parse({
@@ -82,6 +104,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       const scan = await storage.createScan(scanData);
+      console.log(`Created scan record: ${scan.id}`);
 
       // Process file asynchronously
       processFile(scan.id, filePath).catch(console.error);
@@ -168,6 +191,31 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  // Debug endpoint to test regex detection
+  app.post("/api/debug-detection", async (req, res) => {
+    try {
+      const { content } = req.body;
+      console.log('Debug detection called with content:', content);
+      
+      if (!content) {
+        return res.status(400).json({ message: "Content is required" });
+      }
+
+      // Test the fallback regex detection directly
+      const detections = await glinerDetector.fallbackRegexDetection(content);
+      console.log('Debug detections found:', detections.length);
+      
+      res.json({
+        content: content.substring(0, 100),
+        detections,
+        count: detections.length
+      });
+    } catch (error) {
+      console.error('Debug detection error:', error);
+      res.status(500).json({ message: "Debug detection failed" });
+    }
+  });
+
   // AI-powered PII Detection endpoint
   app.post("/api/detect-pii", async (req, res) => {
     try {
@@ -225,12 +273,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 // Helper functions for processing files and repositories
 async function processFile(scanId: string, filePath: string) {
   try {
+    console.log(`Processing file for scan ${scanId}: ${filePath}`);
     const startTime = Date.now();
     
     // Read file content
     const content = fs.readFileSync(filePath, 'utf-8');
+    console.log(`File content length: ${content.length} characters`);
+    console.log(`Content preview: "${content.substring(0, 200)}..."`);
     
     // Detect PII using AI model
+    console.log('Starting PII detection...');
     const detections = await glinerDetector.detectPII(content);
     const piiCount = detections.filter(d => d.type !== 'secret').length;
     const secretsCount = detections.filter(d => d.type === 'secret').length;
