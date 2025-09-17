@@ -4,11 +4,40 @@ import { storage } from "./storage";
 import { insertScanSchema, insertAlertSchema, insertRepositorySchema } from "@shared/schema";
 import multer from "multer";
 import { z } from "zod";
-import { glinerDetector } from "./models/gliner-detector";
+import { presidioDetector } from "./models/presidio-detector";
 import fs from "fs";
 import path from "path";
 
-const upload = multer({ dest: 'uploads/' });
+// Use memory storage for security (no files written to disk)
+const upload = multer({ 
+  storage: multer.memoryStorage(),
+  limits: {
+    fileSize: 100 * 1024 * 1024, // 100MB limit
+    files: 1
+  },
+  fileFilter: (req, file, cb) => {
+    // Allow common text/document file types
+    const allowedTypes = [
+      'text/plain', 'text/csv', 'text/javascript', 'text/x-python',
+      'application/json', 'application/javascript', 'application/typescript',
+      'application/pdf', 'application/msword', 'application/octet-stream',
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+    ];
+    
+    // Check MIME type or file extension
+    const hasValidMimeType = allowedTypes.includes(file.mimetype);
+    const hasValidExtension = file.originalname && file.originalname.match(/\.(txt|js|ts|py|json|csv|pdf|doc|docx)$/i);
+    
+    // Allow if MIME type is valid OR (octet-stream/unknown with valid extension)
+    if (hasValidMimeType || (hasValidExtension && (!file.mimetype || file.mimetype === 'application/octet-stream'))) {
+      console.log(`File accepted: ${file.originalname}, MIME: ${file.mimetype || 'unknown'}`);
+      cb(null, true);
+    } else {
+      console.log(`File rejected: ${file.originalname}, MIME: ${file.mimetype || 'unknown'}`);
+      cb(new Error(`File type not allowed: ${file.mimetype}. Supported types: txt, js, ts, py, json, csv, pdf, doc, docx`));
+    }
+  }
+});
 
 export async function registerRoutes(app: Express): Promise<Server> {
   
@@ -66,37 +95,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/scans/file", upload.single('file'), async (req, res) => {
     try {
       console.log('File upload request received');
-      console.log('req.file:', req.file);
       
       if (!req.file) {
         console.log('No file in request');
         return res.status(400).json({ message: "No file uploaded" });
       }
 
-      const { originalname, mimetype, size, path: filePath } = req.file;
-      console.log(`File details: name=${originalname}, type=${mimetype}, size=${size}, path=${filePath}`);
+      const { originalname, mimetype, size, buffer } = req.file;
+      console.log(`File upload: name=${originalname || 'unknown'}, type=${mimetype || 'unknown'}, size=${size} bytes`);
       
-      // Verify file exists and read a preview
-      try {
-        const fileExists = fs.existsSync(filePath);
-        console.log(`File exists at ${filePath}: ${fileExists}`);
-        
-        if (fileExists) {
-          const stats = fs.statSync(filePath);
-          console.log(`Actual file size on disk: ${stats.size} bytes`);
-          
-          // Read first 100 chars for debugging
-          const preview = fs.readFileSync(filePath, 'utf-8').substring(0, 100);
-          console.log(`File content preview: "${preview}"`);
-        }
-      } catch (fileCheckError) {
-        console.error('Error checking file:', fileCheckError);
+      // Validate file buffer
+      if (!buffer || buffer.length === 0) {
+        return res.status(400).json({ message: "File content is empty" });
       }
       
-      // Create initial scan record
+      console.log(`File buffer validated: ${buffer.length} bytes`);
+      
+      // Create initial scan record (no file path needed with memory storage)
       const scanData = insertScanSchema.parse({
         fileName: originalname,
-        filePath,
+        filePath: `memory://${originalname}`, // Virtual path for reference
         fileType: mimetype,
         fileSize: size,
         scanType: 'file',
@@ -106,8 +124,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const scan = await storage.createScan(scanData);
       console.log(`Created scan record: ${scan.id}`);
 
-      // Process file asynchronously
-      processFile(scan.id, filePath).catch(console.error);
+      // Process file content from memory asynchronously
+      processFileFromMemory(scan.id, buffer.toString('utf-8')).catch(console.error);
 
       res.json(scan);
     } catch (error) {
@@ -191,27 +209,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Debug endpoint to test regex detection
+  // Production debug endpoint (secure - no content exposure)
   app.post("/api/debug-detection", async (req, res) => {
     try {
       const { content } = req.body;
-      console.log('Debug detection called with content:', content);
       
       if (!content) {
         return res.status(400).json({ message: "Content is required" });
       }
 
-      // Test the fallback regex detection directly
-      const detections = await glinerDetector.fallbackRegexDetection(content);
-      console.log('Debug detections found:', detections.length);
+      // Test detection without exposing content
+      const detections = await presidioDetector.detectPII(content);
+      console.log(`Debug detection: found ${detections.length} items`);
       
       res.json({
-        content: content.substring(0, 100),
-        detections,
-        count: detections.length
+        detectionCount: detections.length,
+        detectionTypes: detections.map(d => ({ type: d.type, confidence: d.confidence })),
+        success: true
       });
     } catch (error) {
-      console.error('Debug detection error:', error);
+      console.error('Debug detection error:', error instanceof Error ? error.message : String(error));
       res.status(500).json({ message: "Debug detection failed" });
     }
   });
@@ -225,7 +242,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Content is required" });
       }
 
-      const detections = await glinerDetector.detectPII(content);
+      const detections = await presidioDetector.detectPII(content);
       res.json({ detections });
     } catch (error) {
       console.error('PII detection error:', error);
@@ -271,21 +288,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
 }
 
 // Helper functions for processing files and repositories
-async function processFile(scanId: string, filePath: string) {
+// Memory-based file processing (secure)
+async function processFileFromMemory(scanId: string, content: string) {
   try {
-    console.log(`Processing file for scan ${scanId}: ${filePath}`);
+    console.log(`Processing content for scan ${scanId}`);
     const startTime = Date.now();
     
-    // Read file content
-    const content = fs.readFileSync(filePath, 'utf-8');
-    console.log(`File content length: ${content.length} characters`);
-    console.log(`Content preview: "${content.substring(0, 200)}..."`);
+    console.log(`Content length: ${content.length} characters`);
     
-    // Detect PII using AI model
+    // Detect PII using Microsoft Presidio
     console.log('Starting PII detection...');
-    const detections = await glinerDetector.detectPII(content);
-    const piiCount = detections.filter(d => d.type !== 'secret').length;
-    const secretsCount = detections.filter(d => d.type === 'secret').length;
+    const detections = await presidioDetector.detectPII(content);
+    const piiCount = detections.filter((d: any) => d.type !== 'secret').length;
+    const secretsCount = detections.filter((d: any) => d.type === 'secret').length;
     
     // Determine risk level
     let riskLevel = 'low';
@@ -315,7 +330,7 @@ async function processFile(scanId: string, filePath: string) {
           description: `Found ${detection.type} in file`,
           detectionType: detection.type,
           location: {
-            fileName: filePath.split('/').pop() || 'unknown',
+            fileName: 'uploaded-file',
             lineNumber: 1,
             context: detection.context,
           },
@@ -332,8 +347,7 @@ async function processFile(scanId: string, filePath: string) {
       secretsDetected: (currentMetrics?.secretsDetected || 0) + secretsCount,
     });
 
-    // Clean up uploaded file
-    fs.unlinkSync(filePath);
+    // No file cleanup needed with memory storage
     
   } catch (error) {
     console.error('File processing error:', error);
@@ -363,11 +377,11 @@ async function processRepository(scanId: string, repositoryUrl: string, branch: 
       };
     `;
     
-    // Use AI-powered detection on repository content
-    const detections = await glinerDetector.detectPII(sampleContent);
+    // Use Microsoft Presidio detection on repository content
+    const detections = await presidioDetector.detectPII(sampleContent);
     
-    const piiCount = detections.filter(d => d.type !== 'secret').length;
-    const secretsCount = detections.filter(d => d.type === 'secret').length;
+    const piiCount = detections.filter((d: any) => d.type !== 'secret').length;
+    const secretsCount = detections.filter((d: any) => d.type === 'secret').length;
     const riskLevel = secretsCount > 0 ? 'critical' : piiCount > 0 ? 'medium' : 'low';
     
     // Update scan
